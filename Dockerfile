@@ -1,17 +1,14 @@
 # ocr-server — FastAPI + YOLO (CUDA) + httpx client to vLLM
 #
-# Base: pytorch CUDA runtime (cuDNN 9, CUDA 12.1). Đã có Python 3.11 + torch GPU,
-# nên ultralytics chỉ cần pip thêm (không kéo torch lần 2). Image ~6GB.
+# Base: PyTorch 2.7 CUDA 12.8 — support NVIDIA Blackwell (sm_120 = RTX 50xx).
+# Base cũ (pytorch:2.4-cuda12.1) chỉ build đến sm_90, YOLO CUDA crash trên 5080.
 #
 # Build:
-#   docker build -t ocr-server:latest .
-# Run (single-container, host network):
-#   docker run --gpus all --rm -p 8502:8502 --env-file OCR_server/.env \
-#       -v $(pwd)/OCR_server/data/ocr_storage:/app/OCR_server/data/ocr_storage \
-#       -v $(pwd)/bp_detector/best.pt:/app/bp_detector/best.pt:ro \
-#       ocr-server:latest
+#   OCR_UID=$(id -u) OCR_GID=$(id -g) docker compose build
+# Run:
+#   docker compose up -d
 
-FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
+FROM pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -31,8 +28,7 @@ COPY OCR_server/requirements.txt /tmp/req-server.txt
 COPY bp_detector/requirements.txt /tmp/req-bp.txt
 
 # Headless opencv (no GUI libs needed in container) + slowapi for rate limit +
-# python-multipart for FastAPI UploadFile. opencv-python-headless replaces
-# opencv-python listed in requirements (cv2 API identical).
+# python-multipart for FastAPI UploadFile.
 RUN sed -i 's/^opencv-python\b/opencv-python-headless/' /tmp/req-server.txt /tmp/req-bp.txt \
     && pip install --no-cache-dir \
         -r /tmp/req-server.txt \
@@ -40,12 +36,12 @@ RUN sed -i 's/^opencv-python\b/opencv-python-headless/' /tmp/req-server.txt /tmp
         slowapi>=0.1.9 \
         python-multipart>=0.0.9
 
-# Copy code (best.pt mount as volume in compose to keep image lean)
+# Copy code (YOLO weights mount as volume in compose to keep image lean)
 COPY OCR_server /app/OCR_server
 COPY bp_detector /app/bp_detector
 
-# Drop bundled best.pt if it sneaked in via COPY — mounted at runtime
-RUN rm -f /app/bp_detector/best.pt
+# Drop any bundled YOLO weights if they sneaked in — mounted at runtime
+RUN rm -f /app/bp_detector/*.pt
 
 # Non-root user. UID/GID matchable với host owner của bind-mounted storage dir
 # qua build-arg để tránh permission denied khi write metadata JSON.
@@ -53,7 +49,7 @@ ARG OCR_UID=1000
 ARG OCR_GID=1000
 RUN groupadd -r -g ${OCR_GID} ocr \
     && useradd -r -u ${OCR_UID} -g ocr -d /app -s /sbin/nologin ocr \
-    && mkdir -p /app/OCR_server/data/ocr_storage \
+    && mkdir -p /app/OCR_server/data/ocr_storage /app/logs \
     && chown -R ocr:ocr /app
 USER ocr
 

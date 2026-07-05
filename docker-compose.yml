@@ -1,19 +1,24 @@
-# OCR HealthCare — 3 services: ocr-server (GPU) + ngrok + monitor.
-# vLLM vẫn chạy systemd trên host (port 8080). Container gọi qua host.docker.internal.
+# OCR HealthCare — base stack: ocr-server (GPU) + monitor (optional).
+#
+# vLLM (Qwen / MedGemma / ...) chạy độc lập trên host, không trong compose.
+# Container gọi vLLM qua host.docker.internal:host-gateway.
 #
 # Prereq:
 #   - Docker 20.10+ (cho host.docker.internal:host-gateway trên Linux)
-#   - NVIDIA Container Toolkit (nvidia-ctk + driver ≥ 525)
-#   - File OCR_server/.env tồn tại (xem .env.example)
-#   - File bp_detector/best.pt tồn tại (~22MB, không vào image)
-#   - Env shell: NGROK_AUTHTOKEN, TG_BOT_TOKEN, TG_CHAT_ID (hoặc trong .env top-level)
+#   - NVIDIA Container Toolkit (nvidia-ctk + driver ≥ 550 cho Blackwell)
+#   - File OCR_server/.env tồn tại (copy từ OCR_server/.env.example)
+#   - File .env top-level (copy từ .env.example)
+#   - YOLO weights trong bp_detector/{bp_stage1.pt, bp_stage2.pt}
+#
+# Config qua .env:
+#   OCR_PORT        host port expose (default 7002)
+#   OCR_GPU         GPU device id ("0", "1", "all"...)
+#   OCR_UID/OCR_GID container user match host storage owner
 #
 # Start:
 #   docker compose up -d
 # Logs:
 #   docker compose logs -f ocr-server
-# Stop:
-#   docker compose down
 
 services:
 
@@ -22,10 +27,6 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        # Map container user → host owner của OCR_server/data/ocr_storage
-        # để write metadata JSON không bị permission denied.
-        # Default 1000 = `phungkien` thường gặp. Override:
-        #   OCR_UID=$(id -u) OCR_GID=$(id -g) docker compose build
         OCR_UID: "${OCR_UID:-1000}"
         OCR_GID: "${OCR_GID:-1000}"
     image: ocr-server:latest
@@ -34,19 +35,16 @@ services:
     env_file:
       - OCR_server/.env
     environment:
-      # Override: container gọi vLLM trên host qua host-gateway
-      VLM_ENDPOINT: "http://host.docker.internal:8080/v1/chat/completions"
-      # Storage path inside container — mount tới host folder bên dưới
+      # Container internal path (không đổi)
       STORAGE_PATH: "/app/OCR_server/data/ocr_storage"
-      # Structured JSON log → file (rotating). Mount tới host log dir.
       LOG_FILE: "/app/logs/ocr.jsonl"
-      LOG_FILE_MAX_BYTES: "52428800"     # 50MB / file
-      LOG_FILE_BACKUP_COUNT: "5"         # giữ 5 file = ~250MB max
+      LOG_FILE_MAX_BYTES: "52428800"
+      LOG_FILE_BACKUP_COUNT: "5"
     extra_hosts:
       # Cho phép container resolve `host.docker.internal` → host gateway (Linux)
       - "host.docker.internal:host-gateway"
     ports:
-      - "8502:8502"
+      - "${OCR_PORT:-7002}:8502"
     volumes:
       # Persist images + metadata trên host
       - ./OCR_server/data/ocr_storage:/app/OCR_server/data/ocr_storage
@@ -61,8 +59,7 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              # GPU 1 — GPU 0 dành cho vLLM systemd (theo PROJECT_STATE)
-              device_ids: ["1"]
+              device_ids: ["${OCR_GPU:-0}"]
               capabilities: [gpu]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8502/health"]
@@ -73,24 +70,11 @@ services:
     networks:
       - ocrnet
 
-  ngrok:
-    image: ngrok/ngrok:alpine
-    container_name: ocr-ngrok
-    restart: unless-stopped
-    # network_mode: host — bridge default bị firewall server block outbound
-    # (network unreachable kể cả khi DNS = 1.1.1.1). Host network giống systemd
-    # cũ, ngrok agent reach connect.ngrok-agent.com bình thường.
-    # Trade-off: ngrok thấy 127.0.0.1, ocr-server cũng phải expose 8502 ra host
-    # (compose bridge map port -> 0.0.0.0:8502, host gọi qua 127.0.0.1:8502 OK).
-    network_mode: host
-    depends_on:
-      ocr-server:
-        condition: service_healthy
-    environment:
-      NGROK_AUTHTOKEN: "${NGROK_AUTHTOKEN:?set NGROK_AUTHTOKEN}"
-    command: ["http", "127.0.0.1:8502", "--log=stdout"]
-
+  # Optional: Telegram alert monitor. Bật bằng cách chạy:
+  #   docker compose --profile monitor up -d
+  # Yêu cầu TG_BOT_TOKEN + TG_CHAT_ID trong .env.
   monitor:
+    profiles: ["monitor"]
     build:
       context: .
       dockerfile: docker/Dockerfile.monitor
@@ -104,10 +88,9 @@ services:
     environment:
       BOT_TOKEN: "${TG_BOT_TOKEN:-}"
       CHAT_ID: "${TG_CHAT_ID:-}"
-      HOST_LABEL: "${HOST_LABEL:-ocr-docker}"
+      HOST_LABEL: "${HOST_LABEL:-ocr-server}"
       OCR_HOST: "ocr-server"
       VLM_HOST: "host.docker.internal"
-      NGROK_HOST: "ngrok"
     volumes:
       - monitor-state:/var/lib/monitor
     networks:

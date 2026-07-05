@@ -1,10 +1,84 @@
+# ── Python ─────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# ── Environment / Secrets ──────────────────────────────────────────────
 .env
+.env.local
+.env.*.local
 OCR_server/.env
-OCR_server/data/
+OCR_server/.env.local
+.hf_env
+.vllm_proxy.env
+*.hf_env
+*.pem
+*.key
+*.crt
 
 # Tailscale TLS exports (do `tailscale cert` tạo ra trong working dir)
 *.ts.net.crt
 *.ts.net.key
 
-# Runtime logs (chứa client IP, request_id)
+# ── Runtime data (PHI, PII) ────────────────────────────────────────────
+OCR_server/data/
+OCR_server/data/ocr_storage/
 logs/
+*.jsonl
+warmup.log
+vllm_proxy.log
+tap*.log
+
+# Bảo vệ nhầm commit dữ liệu bệnh nhân
+*.dicom
+*.dcm
+
+# ── IDE / Editor ───────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── Archives / Binaries ────────────────────────────────────────────────
+*.zip
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# YOLO weights (tải riêng, không bake vào repo)
+bp_detector/*.pt
+bp_detector/best.pt
+bp_detector/bp_stage*.pt
+
+# ── Test outputs ───────────────────────────────────────────────────────
+result.json
+test_output/
+htmlcov/
+.coverage
+coverage.xml
+
+# ── Docker / Compose ───────────────────────────────────────────────────
+docker-compose.override.yml
+.docker/
+
+# ── OS / Misc ──────────────────────────────────────────────────────────
+*.log
+*.tmp
+*.bak
+*.orig
